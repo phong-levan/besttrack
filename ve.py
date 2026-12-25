@@ -1646,7 +1646,7 @@ def decode_metar(raw):
 
 
 # ==============================================================================
-# 3c. MODULE DỰ BÁO THỜI TIẾT (WINDY)
+# 3c. MODULE DỰ BÁO THỜI TIẾT (OPEN-METEO)
 # ==============================================================================
 SHP = os.path.join("shp", "vungmoi.shp")
 FILE_QT = os.path.join("data", "quantrac.csv")   # tram,lat,lon,thoi_gian,nhiet_do,mua,am,gio
@@ -1663,23 +1663,24 @@ def cau_hinh(ten, mac_dinh=""):
         return os.getenv(ten, mac_dinh)
 
 
-@st.cache_data(ttl=10800, show_spinner="Đang lấy dự báo từ Windy...")
-def lay_du_bao(lat, lon, _key):
-    body = {"lat": lat, "lon": lon, "model": "gfs", "levels": ["surface"], "key": _key,
-            "parameters": ["temp", "precip", "rh", "wind", "lclouds", "mclouds", "hclouds"]}
-    r = requests.post("https://api.windy.com/api/point-forecast/v2", json=body, timeout=30)
+@st.cache_data(ttl=10800, show_spinner="Đang lấy dự báo từ Open-Meteo...")
+def lay_du_bao(lat, lon):
+    params = {"latitude": lat, "longitude": lon, "models": "gfs_seamless",
+              "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m,cloud_cover",
+              "wind_speed_unit": "ms", "timezone": "Asia/Ho_Chi_Minh", "forecast_days": 10}
+    r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=30)
     if r.status_code != 200:
-        raise RuntimeError(f"Windy trả mã {r.status_code}")
-    d = r.json()
-    n = len(d["ts"])
-    g = lambda ten: np.array(d.get(f"{ten}-surface", [np.nan] * n), dtype=float)
-    he_so = 1000 if d.get("units", {}).get("past3hprecip-surface") == "m" else 1
-    t = pd.to_datetime(d["ts"], unit="ms", utc=True).tz_convert("Asia/Ho_Chi_Minh").tz_localize(None)
-    return pd.DataFrame({
-        "thoi_gian": t, "nhiet_do": g("temp") - 273.15, "mua": g("past3hprecip") * he_so,
-        "am": g("rh"), "gio": np.hypot(g("wind_u"), g("wind_v")),
-        "may": np.fmax(np.fmax(g("lclouds"), g("mclouds")), g("hclouds")),
+        raise RuntimeError(f"Open-Meteo trả mã {r.status_code}")
+    h = r.json()["hourly"]
+    g = lambda ten: np.array(h[ten], dtype=float)
+    df = pd.DataFrame({
+        "thoi_gian": pd.to_datetime(h["time"]), "nhiet_do": g("temperature_2m"),
+        "mua": g("precipitation"), "am": g("relative_humidity_2m"),
+        "gio": g("wind_speed_10m"), "may": g("cloud_cover"),
     })
+    # Giữ bước 3 giờ như giao diện cũ, mưa là tổng 3 giờ
+    df["mua"] = df["mua"].rolling(3, min_periods=1).sum()
+    return df[df["thoi_gian"].dt.hour % 3 == 0].dropna(subset=["nhiet_do"]).reset_index(drop=True)
 
 
 @st.cache_data(show_spinner=False)
@@ -1791,13 +1792,6 @@ def hien_thi_du_bao():
     st.markdown(f"""<style>iframe[title="streamlit_folium.st_folium"]{{
         height:{CAO_MAP}px !important; max-width:{rong_map}px !important}}
     .block-container{{padding:64px 16px 16px !important}}</style>""", unsafe_allow_html=True)
-    key = cau_hinh("WINDY_KEY", "0kgGyKktQw84FeBLRRFKE9YW1wkLLaAg")
-    if not key:
-        st.error("Chưa có WINDY_KEY. Thêm vào .streamlit/secrets.toml hoặc biến môi trường.")
-        return
-    if cau_hinh("WINDY_TEST", "1") != "0":
-        st.warning("Đang dùng chế độ khóa thử: số liệu Windy bị xáo trộn, không dùng để dự báo.")
-
     tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
     nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
@@ -1826,7 +1820,7 @@ def hien_thi_du_bao():
             nhan(*vt, f'<b style="white-space:nowrap">{ten_dao}</b>', 110).add_to(m)
         for ten_tram, vt in TRAM.items():
             try:
-                d0 = lay_du_bao(*vt, key)
+                d0 = lay_du_bao(*vt)
                 d0 = d0[d0["thoi_gian"] >= pd.Timestamp.now("Asia/Ho_Chi_Minh").tz_localize(None) - pd.Timedelta("3h")].iloc[0]
                 chu = f'{bieu_tuong(d0["mua"], d0["may"])} {d0["nhiet_do"]:.0f}°'
             except Exception:
@@ -1852,7 +1846,7 @@ def hien_thi_du_bao():
 
     with phai:
         try:
-            df = lay_du_bao(lat, lon, key)
+            df = lay_du_bao(lat, lon)
         except Exception as e:
             st.error(f"Không lấy được dự báo: {e}")
             return
@@ -1863,7 +1857,7 @@ def hien_thi_du_bao():
         o = df.iloc[0]
         st.subheader((f"{tinh['properties']['ten']}: " if tinh else "") + f"{lat:.2f}°N, {lon:.2f}°E")
         st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
-        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (GFS qua Windy)")
+        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (GFS qua Open-Meteo)")
         the_ngay(df)
 
         # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
