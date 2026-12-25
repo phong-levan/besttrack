@@ -1664,7 +1664,7 @@ def cau_hinh(ten, mac_dinh=""):
 
 @st.cache_data(ttl=10800, show_spinner="Đang lấy dự báo từ Open-Meteo...")
 def lay_du_bao(lat, lon):
-    params = {"latitude": lat, "longitude": lon, "models": "gfs_seamless",
+    params = {"latitude": lat, "longitude": lon, "models": "ecmwf_ifs025",
               "hourly": "temperature_2m,precipitation,relative_humidity_2m,wind_speed_10m,cloud_cover",
               "wind_speed_unit": "ms", "timezone": "Asia/Ho_Chi_Minh", "forecast_days": 10}
     r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=30)
@@ -1843,7 +1843,7 @@ def hien_thi_du_bao():
         st.subheader(ten_xa or "Điểm đã chọn")
         st.caption(f"{lat:.2f}°N, {lon:.2f}°E")
         st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
-        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (GFS qua Open-Meteo)")
+        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (ECMWF qua Open-Meteo)")
         the_ngay(df)
 
         # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
