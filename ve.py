@@ -1978,7 +1978,11 @@ def hien_thi_du_bao():
     with trai:
         o_tim_kiem()
         tam, zoom = st.session_state.get("khung", ((15.9, 107.5), muc_zoom))
-        m = folium.Map(location=[15.9, 107.5], zoom_start=muc_zoom, tiles="OpenStreetMap", min_zoom=5)
+        nen = {}
+        if LA_DIEN_THOAI:  # ảnh nền OSM không tải được trên điện thoại, dùng nền Esri
+            nen = {"tiles": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                   "attr": "Tiles © Esri"}
+        m = folium.Map(location=[15.9, 107.5], zoom_start=muc_zoom, min_zoom=5, **(nen or {"tiles": "OpenStreetMap"}))
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
