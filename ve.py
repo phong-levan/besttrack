@@ -1716,6 +1716,59 @@ def tra_osm(lat, lon):
     return ", ".join(x for x in (xa, a.get("state") or a.get("city", "")) if x)
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def tim_dia_diem(tu_khoa):
+    """Tìm địa điểm ở Việt Nam qua OpenStreetMap: trả về [(tên, lat, lon)]."""
+    r = requests.get("https://nominatim.openstreetmap.org/search", timeout=10,
+                     headers={"User-Agent": "he-thong-giam-sat-thoi-tiet"},
+                     params={"q": tu_khoa, "countrycodes": "vn", "limit": 5,
+                             "format": "jsonv2", "accept-language": "vi"})
+    r.raise_for_status()
+    return [(x["display_name"], float(x["lat"]), float(x["lon"])) for x in r.json()]
+
+
+def chon_diem(lat=None, lon=None):
+    """Chuyển bản đồ tới điểm tìm được; không truyền gì thì về toàn Việt Nam."""
+    if lat is None:
+        st.session_state.pop("khung", None)
+    else:
+        st.session_state["diem_windy"] = (round(lat, 2), round(lon, 2))
+        st.session_state["khung"] = ((lat, lon), 10)
+    st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
+    st.rerun()
+
+
+def o_tim_kiem():
+    with st.form("tim_khu_vuc", border=False):
+        o1, o2 = st.columns([4, 1])
+        tu_khoa = o1.text_input("Tìm khu vực", label_visibility="collapsed",
+                                placeholder="Nhập xã, phường, tỉnh... (để trống: toàn Việt Nam)")
+        bam = o2.form_submit_button("Tìm", use_container_width=True)
+    if bam:
+        if not tu_khoa.strip():
+            st.session_state.pop("ket_qua_tim", None)
+            chon_diem()
+        try:
+            ds = tim_dia_diem(tu_khoa.strip())
+        except Exception:
+            st.warning("Chưa tìm được lúc này, bạn thử lại sau ít phút.")
+            return
+        st.session_state["ket_qua_tim"] = ds
+        st.session_state.pop("chon_kq", None)
+        if ds:
+            chon_diem(ds[0][1], ds[0][2])
+        st.info("Không thấy địa điểm này, bạn thử tên khác.")
+    ds = st.session_state.get("ket_qua_tim") or []
+    if len(ds) > 1:
+        def doi():
+            _, vd, kd = ds[st.session_state["chon_kq"]]
+            st.session_state["diem_windy"] = (round(vd, 2), round(kd, 2))
+            st.session_state["khung"] = ((vd, kd), 10)
+            st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
+        st.selectbox("Có nhiều kết quả", range(len(ds)), format_func=lambda k: ds[k][0],
+                     key="chon_kq", on_change=doi)
+
+
 def tim_xa(lat, lon):
     """Trả về (tên xã, hình ranh giới xã hoặc None)."""
     g = lop_xa()
@@ -1923,8 +1976,8 @@ def hien_thi_du_bao():
     lat, lon = st.session_state.get("diem_windy", (16.05, 108.20))
     trai, phai = st.columns([1, 1])
     with trai:
-        if st.button("Toàn Việt Nam"):
-            st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
+        o_tim_kiem()
+        tam, zoom = st.session_state.get("khung", ((15.9, 107.5), muc_zoom))
         m = folium.Map(location=[15.9, 107.5], zoom_start=muc_zoom, tiles="OpenStreetMap", min_zoom=5)
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
@@ -1941,6 +1994,7 @@ def hien_thi_du_bao():
                 chu = "?"
             nhan(*vt, '<div style="background:#fff;border:1.5px solid #08759f;border-radius:12px;'
                       f'text-align:center;font-weight:700;white-space:nowrap" title="{ten_tram}">{chu}</div>', 64).add_to(m)
+        lat, lon = st.session_state.get("diem_windy", (16.05, 108.20))
         ghim = folium.FeatureGroup(name="Điểm chọn")
         ten_xa, hinh_xa = tim_xa(lat, lon)
         if hinh_xa:
@@ -1955,7 +2009,7 @@ def hien_thi_du_bao():
         kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=cao_ban_do,
                        use_container_width=True, feature_group_to_add=ghim,
                        returned_objects=["last_clicked", "last_object_clicked"],
-                       center=(15.9, 107.5), zoom=muc_zoom) or {}
+                       center=tam, zoom=zoom) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
         for loai in ("last_clicked", "last_object_clicked"):
             c = kq.get(loai)
