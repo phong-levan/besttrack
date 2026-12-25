@@ -1880,6 +1880,7 @@ def the_hien_tai(ten, lat, lon, o):
     st.markdown(f'<div class="the {kieu}"><div class="icon">{icon}</div><h3>{ten}</h3>'
                 f'<div>{lat:.2f}°N, {lon:.2f}°E</div><div class="so">{o["nhiet_do"]:.1f}°C</div>'
                 f'<div>Độ ẩm {o["am"]:.0f}%, gió {o["gio"]:.1f} m/s, mưa 3 giờ {o["mua"]:.1f} mm</div>'
+                f'<small>Dự báo ECMWF cho mốc {o["thoi_gian"]:%Hh %d/%m}</small></div>', unsafe_allow_html=True)
 
 
 def hien_thi_du_bao():
