@@ -711,8 +711,7 @@ def run_interactive_folium_interpolation(
     m.fit_bounds([[miny, minx], [maxy, maxx]])
 
     # ---- Các lớp nền (có thể bật/tắt qua LayerControl) ----
-    folium.TileLayer('CartoDB positron',   name='🗺️ Nền Sáng (CartoDB)',    overlay=False, control=True, show=True).add_to(m)
-    folium.TileLayer('OpenStreetMap',      name='🗺️ OpenStreetMap',          overlay=False, control=True, show=False).add_to(m)
+    folium.TileLayer('OpenStreetMap',      name='🗺️ OpenStreetMap',          overlay=False, control=True, show=True).add_to(m)
     folium.TileLayer(
         tiles='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         attr='Esri', name='🛰️ Vệ tinh (Esri)',
@@ -1894,8 +1893,7 @@ def hien_thi_du_bao():
     [data-testid="stElementContainer"]:has(style), .element-container:has(style){{display:none !important}}
     </style>""", unsafe_allow_html=True)
     dai_thoi_tiet()
-    tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
-    nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
+    nguon = FILE_QT if os.path.exists(FILE_QT) else None
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
     co_toa_do = {"lat", "lon"}.issubset(qt_tat_ca.columns)
 
@@ -1904,7 +1902,7 @@ def hien_thi_du_bao():
     with trai:
         if st.button("Toàn Việt Nam"):
             st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
-        m = folium.Map(location=[15.9, 107.5], zoom_start=6, tiles="CartoDB Voyager", min_zoom=5)
+        m = folium.Map(location=[15.9, 107.5], zoom_start=6, tiles="OpenStreetMap", min_zoom=5)
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
@@ -1933,7 +1931,8 @@ def hien_thi_du_bao():
                                    direction="top", offset=(0, -28))).add_to(ghim)
         kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=670,
                        use_container_width=True, feature_group_to_add=ghim,
-                       returned_objects=["last_clicked", "last_object_clicked"]) or {}
+                       returned_objects=["last_clicked", "last_object_clicked"],
+                       center=(15.9, 107.5), zoom=6) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
         for loai in ("last_clicked", "last_object_clicked"):
             c = kq.get(loai)
@@ -2433,7 +2432,7 @@ def main():
         if use_storm_bounds and storm_bounds_dict:
             m.fit_bounds([[storm_bounds_dict['miny'], storm_bounds_dict['minx']], [storm_bounds_dict['maxy'], storm_bounds_dict['maxx']]])
 
-        storm_tile_layer = folium.TileLayer('CartoDB positron', name='Bản đồ Nền (Mặc định)', overlay=False, control=False, cross_origin=True)
+        storm_tile_layer = folium.TileLayer('OpenStreetMap', name='Bản đồ Nền (Mặc định)', overlay=False, control=False, cross_origin=True)
         storm_tile_layer.add_to(m)
 
         ts = get_rainviewer_ts()
