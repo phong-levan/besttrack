@@ -87,8 +87,12 @@ st.set_page_config(
 )
 
 # ---- Trạng thái đóng/mở sidebar do ta tự quản lý (đáng tin cậy hơn dò DOM của Streamlit) ----
+try:
+    LA_DIEN_THOAI = "Mobi" in st.context.headers.get("User-Agent", "")
+except Exception:  # Streamlit bản cũ không có st.context
+    LA_DIEN_THOAI = False
 if 'sidebar_open' not in st.session_state:
-    st.session_state['sidebar_open'] = True
+    st.session_state['sidebar_open'] = not LA_DIEN_THOAI
 _SB_TRANSFORM = "translateX(0)" if st.session_state['sidebar_open'] else "translateX(-100%)"
 _SB_PADDING = SIDEBAR_WIDTH if st.session_state['sidebar_open'] else "0px"
 
@@ -134,6 +138,13 @@ st.markdown(f"""
     .info-box th, .info-box td {{ text-align: center !important; padding: 2px 5px !important; font-size: 12px !important; }}
     .info-title {{ font-weight: bold; margin-bottom: 2px; font-size: 14px !important; }}
     .info-subtitle {{ font-size: 10px !important; margin-bottom: 5px; font-style: italic; }}
+    @media (max-width: 768px) {{
+        [data-testid="stAppViewContainer"] {{ padding-left: 0 !important; }}
+        section[data-testid="stSidebar"] {{ width: 82vw !important; min-width: 82vw !important; max-width: 82vw !important; }}
+        .floating-container {{ position: static; width: 100%; overflow-x: auto; }}
+        .legend-box {{ width: 200px; }}
+        .legend-box img {{ max-width: 100%; }}
+    }}
     </style>
 """, unsafe_allow_html=True)
 
@@ -1759,7 +1770,7 @@ def the_ngay(df):
               f'{ngay:%d/%m}<div style="font-size:20px">{bieu_tuong(mua, g["may"].mean())}</div>'
               f'<b>{g["nhiet_do"].max():.0f}°</b><br>{g["nhiet_do"].min():.0f}°<br>'
               f'<small>{mua:.0f} mm</small></div>')
-    st.markdown(f'<div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px">{o}</div>',
+    st.markdown(f'<div class="ngay-luoi">{o}</div>',
                 unsafe_allow_html=True)
 
 
@@ -1868,6 +1879,17 @@ section[data-testid="stSidebar"] button p, section[data-testid="stSidebar"] [dat
 .ngay{background:#fff;border-radius:14px;padding:8px 0;text-align:center;font-size:13px;line-height:1.4;box-shadow:0 3px 10px #11698e22}
 .ngay b{font-size:16px;color:#d9480f}
 @media (prefers-reduced-motion:reduce){.tt-chay,.the .icon,.the.mua::after{animation:none}.tt-khung{overflow-x:auto}}
+.ngay-luoi{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
+@media (max-width:768px){
+ .stApp .block-container{padding:64px 8px 8px 8px !important}
+ .ngay-luoi{display:flex;overflow-x:auto;padding-bottom:6px}
+ .ngay{flex:0 0 68px}
+ .tt-nhan{font-size:12px;padding:9px 8px}
+ .the{padding:14px 16px}
+ .the .so{font-size:48px}
+ .the .icon{font-size:52px;right:14px;top:14px}
+ .the h3{font-size:20px;padding-right:66px}
+}
 """
 
 
@@ -1886,8 +1908,9 @@ def the_hien_tai(ten, lat, lon, o):
 def hien_thi_du_bao():
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
     le_trai = 16 if st.session_state.get("sidebar_open", True) else 64  # chừa chỗ cho nút ☰
+    cao_ban_do, muc_zoom = (420, 5) if LA_DIEN_THOAI else (670, 6)
     st.markdown(f"""<style>{CSS_DEP}
-    iframe[title="streamlit_folium.st_folium"]{{height:670px !important}}
+    iframe[title="streamlit_folium.st_folium"]{{height:{cao_ban_do}px !important}}
     .block-container{{padding:8px 16px 0 {le_trai}px !important}}
     /* ẩn các khối chỉ chứa CSS để không chiếm chỗ phía trên */
     [data-testid="stElementContainer"]:has(style), .element-container:has(style){{display:none !important}}
@@ -1902,7 +1925,7 @@ def hien_thi_du_bao():
     with trai:
         if st.button("Toàn Việt Nam"):
             st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
-        m = folium.Map(location=[15.9, 107.5], zoom_start=6, tiles="OpenStreetMap", min_zoom=5)
+        m = folium.Map(location=[15.9, 107.5], zoom_start=muc_zoom, tiles="OpenStreetMap", min_zoom=5)
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
@@ -1929,10 +1952,10 @@ def hien_thi_du_bao():
             icon_size=(32, 32), icon_anchor=(16, 30)),
             tooltip=folium.Tooltip(ten_xa or f"{lat:.2f}, {lon:.2f}", permanent=True,
                                    direction="top", offset=(0, -28))).add_to(ghim)
-        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=670,
+        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=cao_ban_do,
                        use_container_width=True, feature_group_to_add=ghim,
                        returned_objects=["last_clicked", "last_object_clicked"],
-                       center=(15.9, 107.5), zoom=6) or {}
+                       center=(15.9, 107.5), zoom=muc_zoom) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
         for loai in ("last_clicked", "last_object_clicked"):
             c = kq.get(loai)
