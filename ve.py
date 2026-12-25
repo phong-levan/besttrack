@@ -30,6 +30,9 @@ import io
 from datetime import datetime, timedelta
 import branca.colormap as cm
 import xarray as xr
+import json
+import altair as alt
+from shapely.geometry import shape
 
 warnings.filterwarnings("ignore")
 
@@ -1643,6 +1646,212 @@ def decode_metar(raw):
 
 
 # ==============================================================================
+# 3c. MODULE DỰ BÁO THỜI TIẾT (WINDY)
+# ==============================================================================
+SHP = os.path.join("shp", "vungmoi.shp")
+FILE_QT = os.path.join("data", "quantrac.csv")   # tram,lat,lon,thoi_gian,nhiet_do,mua,am,gio
+TRAM = {"Hà Nội": (21.03, 105.80), "Hải Phòng": (20.86, 106.68), "Vinh": (18.67, 105.68),
+        "Đà Nẵng": (16.06, 108.21), "Buôn Ma Thuột": (12.68, 108.04), "Nha Trang": (12.25, 109.19),
+        "TP. Hồ Chí Minh": (10.78, 106.70), "Cần Thơ": (10.03, 105.77)}
+BIEN = {"nhiet_do": "Nhiệt độ (°C)", "mua": "Mưa 3 giờ (mm)", "am": "Độ ẩm (%)", "gio": "Gió (m/s)"}
+
+
+def cau_hinh(ten, mac_dinh=""):
+    try:
+        return str(st.secrets[ten])
+    except Exception:
+        return os.getenv(ten, mac_dinh)
+
+
+@st.cache_data(ttl=10800, show_spinner="Đang lấy dự báo từ Windy...")
+def lay_du_bao(lat, lon, _key):
+    body = {"lat": lat, "lon": lon, "model": "gfs", "levels": ["surface"], "key": _key,
+            "parameters": ["temp", "precip", "rh", "wind", "lclouds", "mclouds", "hclouds"]}
+    r = requests.post("https://api.windy.com/api/point-forecast/v2", json=body, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"Windy trả mã {r.status_code}")
+    d = r.json()
+    n = len(d["ts"])
+    g = lambda ten: np.array(d.get(f"{ten}-surface", [np.nan] * n), dtype=float)
+    he_so = 1000 if d.get("units", {}).get("past3hprecip-surface") == "m" else 1
+    t = pd.to_datetime(d["ts"], unit="ms", utc=True).tz_convert("Asia/Ho_Chi_Minh").tz_localize(None)
+    return pd.DataFrame({
+        "thoi_gian": t, "nhiet_do": g("temp") - 273.15, "mua": g("past3hprecip") * he_so,
+        "am": g("rh"), "gio": np.hypot(g("wind_u"), g("wind_v")),
+        "may": np.fmax(np.fmax(g("lclouds"), g("mclouds")), g("hclouds")),
+    })
+
+
+@st.cache_data(show_spinner=False)
+def ranh_gioi():
+    if not os.path.exists(SHP):
+        return None
+    g = gpd.read_file(SHP)
+    if g.crs:
+        g = g.to_crs(4326)
+    g["geometry"] = g.geometry.simplify(0.01)
+
+    def ten(r):  # tentinh_1 thiếu ở Hải Phòng và hai quần đảo; tentinh dùng mã TCVN3
+        if isinstance(r.get("tentinh_1"), str):
+            return r["tentinh_1"]
+        t = str(r.get("tentinh"))
+        if "Phßng" in t: return "TP. Hải Phòng"
+        if "Hoµng Sa" in t: return "Quần đảo Hoàng Sa"
+        if "êng Sa" in t: return "Quần đảo Trường Sa"
+        return ""
+
+    g["ten"] = g.apply(ten, axis=1)
+    return g[["ten", "geometry"]].to_json()
+
+
+def tinh_tai(gj, lat, lon):
+    for f in json.loads(gj)["features"] if gj else []:
+        if f["properties"]["ten"] and shape(f["geometry"]).contains(Point(lon, lat)):
+            return f
+    return None
+
+
+def nhan(lat, lon, html, rong=80):
+    return folium.Marker([lat, lon], icon=folium.DivIcon(
+        html=html, icon_size=(rong, 22), icon_anchor=(rong // 2, 11)))
+
+
+def doc_quan_trac(nguon):
+    ten = getattr(nguon, "name", str(nguon))
+    df = pd.read_excel(nguon) if ten.lower().endswith(".xlsx") else pd.read_csv(nguon, encoding="utf-8-sig")
+    df.columns = df.columns.str.strip().str.lower()
+    if "thoi_gian" not in df:
+        st.warning("File quan trắc thiếu cột thoi_gian.")
+        return pd.DataFrame()
+
+    def gio_vn(v):
+        t = pd.to_datetime(v, errors="coerce")
+        if pd.notna(t) and t.tzinfo:
+            t = t.tz_convert("Asia/Ho_Chi_Minh").tz_localize(None)
+        return t
+
+    df["thoi_gian"] = pd.to_datetime(df["thoi_gian"].map(gio_vn))
+    return df.dropna(subset=["thoi_gian"])
+
+
+def bieu_tuong(mua, may):
+    if mua > 8: return "⛈️"
+    if mua > 0.5: return "🌧️"
+    if may > 70: return "☁️"
+    if may > 30: return "⛅"
+    return "☀️"
+
+
+def the_ngay(df):
+    o = ""
+    for ngay, g in list(df.groupby(df["thoi_gian"].dt.date))[:10]:
+        mua = g["mua"].sum()
+        o += (f'<div style="border:1px solid #dee2e6;border-radius:10px;padding:6px;text-align:center">'
+              f'{ngay:%d/%m}<div style="font-size:24px">{bieu_tuong(mua, g["may"].mean())}</div>'
+              f'<b>{g["nhiet_do"].max():.0f}°</b> / {g["nhiet_do"].min():.0f}°<br>'
+              f'<small>{mua:.0f} mm</small></div>')
+    st.markdown(f'<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">{o}</div>',
+                unsafe_allow_html=True)
+
+
+def bieu_do(df, qt, cot):
+    truc = alt.X("thoi_gian:T", title=None)
+    db = alt.Chart(df)
+    db = db.mark_bar(width=4) if cot == "mua" else db.mark_line()
+    hinh = db.encode(x=truc, y=alt.Y(f"{cot}:Q", title=BIEN[cot], scale=alt.Scale(zero=cot in ("mua", "gio"))),
+                     tooltip=[alt.Tooltip("thoi_gian:T", format="%d/%m %Hh"), alt.Tooltip(f"{cot}:Q", format=".1f")])
+    if cot in qt:
+        hinh += alt.Chart(qt).mark_circle(color="#e4610f", size=60).encode(
+            x=truc, y=f"{cot}:Q", tooltip=[alt.Tooltip(f"{cot}:Q", title="Quan trắc")])
+    st.altair_chart(hinh.properties(height=260), use_container_width=True)
+
+
+def hien_thi_du_bao():
+    # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
+    st.markdown("""<style>iframe[title="streamlit_folium.st_folium"]{height:620px !important}
+    .block-container{padding:64px 16px 16px !important}</style>""", unsafe_allow_html=True)
+    key = cau_hinh("WINDY_KEY")
+    if not key:
+        st.error("Chưa có WINDY_KEY. Thêm vào .streamlit/secrets.toml hoặc biến môi trường.")
+        return
+    if cau_hinh("WINDY_TEST", "1") != "0":
+        st.warning("Đang dùng chế độ khóa thử: số liệu Windy bị xáo trộn, không dùng để dự báo.")
+
+    tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
+    nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
+    qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
+    co_toa_do = {"lat", "lon"}.issubset(qt_tat_ca.columns)
+
+    lat, lon = st.session_state.get("diem_windy", (16.05, 108.20))
+    trai, phai = st.columns([1, 1])
+    with trai:
+        if st.button("Toàn Việt Nam"):
+            st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
+        m = folium.Map(tiles="OpenStreetMap", min_zoom=5, max_bounds=True,
+                       min_lat=4, max_lat=26, min_lon=96, max_lon=121)
+        m.fit_bounds([[8.3, 102.0], [23.4, 114.5]])
+        gj = ranh_gioi()
+        if gj:
+            folium.GeoJson(gj, interactive=False, style_function=lambda x: {
+                "color": "#08759f", "weight": 1, "fillOpacity": 0}).add_to(m)
+        if co_toa_do and not qt_tat_ca.empty:
+            for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
+                folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
+                                    tooltip=str(r.get("tram", "Trạm"))).add_to(m)
+        for ten_dao, vt in {"Q.đ. Hoàng Sa": (16.5, 112.0), "Q.đ. Trường Sa": (10.0, 113.0)}.items():
+            nhan(*vt, f'<b style="white-space:nowrap">{ten_dao}</b>', 110).add_to(m)
+        for ten_tram, vt in TRAM.items():
+            try:
+                d0 = lay_du_bao(*vt, key)
+                d0 = d0[d0["thoi_gian"] >= pd.Timestamp.now("Asia/Ho_Chi_Minh").tz_localize(None) - pd.Timedelta("3h")].iloc[0]
+                chu = f'{bieu_tuong(d0["mua"], d0["may"])} {d0["nhiet_do"]:.0f}°'
+            except Exception:
+                chu = "?"
+            nhan(*vt, '<div style="background:#fff;border:1.5px solid #08759f;border-radius:12px;'
+                      f'text-align:center;font-weight:700;white-space:nowrap" title="{ten_tram}">{chu}</div>', 64).add_to(m)
+        ghim = folium.FeatureGroup(name="Điểm chọn")
+        tinh = tinh_tai(gj, lat, lon)
+        if tinh:
+            folium.GeoJson(tinh, interactive=False, style_function=lambda x: {
+                "color": "#e4610f", "weight": 2, "fillOpacity": 0.15}).add_to(ghim)
+        folium.Marker([lat, lon]).add_to(ghim)
+        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=620,
+                       use_container_width=True, feature_group_to_add=ghim,
+                       returned_objects=["last_clicked", "last_object_clicked"]) or {}
+        # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
+        for loai in ("last_clicked", "last_object_clicked"):
+            c = kq.get(loai)
+            if c and c != st.session_state.get("da_" + loai):
+                st.session_state["da_" + loai] = c
+                st.session_state["diem_windy"] = (round(c["lat"], 2), round(c["lng"], 2))
+                st.rerun()
+
+    with phai:
+        try:
+            df = lay_du_bao(lat, lon, key)
+        except Exception as e:
+            st.error(f"Không lấy được dự báo: {e}")
+            return
+        df = df[df["thoi_gian"] >= pd.Timestamp.now("Asia/Ho_Chi_Minh").tz_localize(None) - pd.Timedelta("3h")]
+        if df.empty:
+            st.info("Không có dữ liệu dự báo cho điểm này.")
+            return
+        o = df.iloc[0]
+        st.subheader((f"{tinh['properties']['ten']}: " if tinh else "") + f"{lat:.2f}°N, {lon:.2f}°E")
+        st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
+        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (GFS qua Windy)")
+        the_ngay(df)
+
+        # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
+        qt = qt_tat_ca
+        if co_toa_do:
+            qt = qt[(np.abs(qt["lat"] - lat) < 0.2) & (np.abs(qt["lon"] - lon) < 0.2)]
+        for tab, cot in zip(st.tabs(list(BIEN.values())), BIEN):
+            with tab:
+                bieu_do(df, qt, cot)
+
+
+# ==============================================================================
 # 4. MAIN APP
 # ==============================================================================
 def main():
@@ -1655,7 +1864,7 @@ def main():
 
     with st.sidebar:
         st.title("Dữ liệu thời tiết")
-        topic = st.radio("CHỌN CHẾ ĐỘ:", ["Bản đồ Bão", "Ảnh mây vệ tinh", "Dữ liệu quan trắc", "Dự báo điểm (KMA)"])
+        topic = st.radio("CHỌN CHẾ ĐỘ:", ["Dự báo thời tiết", "Bản đồ Bão", "Ảnh mây vệ tinh", "Dữ liệu quan trắc", "Dự báo điểm (KMA)"])
         st.markdown("---")
 
         final_df = pd.DataFrame()
@@ -2097,6 +2306,9 @@ def main():
             realtime_kma_url = get_kma_url()
             st.markdown(f'<div style="overflow: hidden; width: 100%; height: 700px; position: relative; border: 1px solid #ddd;"><iframe src="{realtime_kma_url}" style="width: calc(100% + 19px); height: 1200px; position: absolute; top: -130px; left: 0px; border: none;" allow="fullscreen"></iframe></div>', unsafe_allow_html=True)
             st.caption(f"Đang hiển thị dữ liệu từ nguồn KMA (Hàn Quốc). Link gốc: {realtime_kma_url}")
+
+    elif topic == "Dự báo thời tiết":
+        hien_thi_du_bao()
 
     elif topic == "Bản đồ Bão":
         start_loc = [16.0, 114.0]
