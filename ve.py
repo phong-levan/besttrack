@@ -1648,7 +1648,6 @@ def decode_metar(raw):
 # ==============================================================================
 # 3c. MODULE DỰ BÁO THỜI TIẾT (OPEN-METEO)
 # ==============================================================================
-SHP = os.path.join("shp", "vungmoi.shp")
 FILE_QT = os.path.join("data", "quantrac.csv")   # tram,lat,lon,thoi_gian,nhiet_do,mua,am,gio
 TRAM = {"Hà Nội": (21.03, 105.80), "Hải Phòng": (20.86, 106.68), "Vinh": (18.67, 105.68),
         "Đà Nẵng": (16.06, 108.21), "Buôn Ma Thuột": (12.68, 108.04), "Nha Trang": (12.25, 109.19),
@@ -1683,33 +1682,43 @@ def lay_du_bao(lat, lon):
     return df[df["thoi_gian"].dt.hour % 3 == 0].dropna(subset=["nhiet_do"]).reset_index(drop=True)
 
 
-@st.cache_data(show_spinner=False)
-def ranh_gioi():
-    if not os.path.exists(SHP):
+@st.cache_resource(show_spinner="Đang đọc ranh giới xã...")
+def lop_xa():
+    if not os.path.exists(SHP_XA_PATH):
         return None
-    g = gpd.read_file(SHP)
-    if g.crs:
+    g = gpd.read_file(SHP_XA_PATH)
+    if g.crs and g.crs.to_epsg() != 4326:
         g = g.to_crs(4326)
-    g["geometry"] = g.geometry.simplify(0.01)
-
-    def ten(r):  # tentinh_1 thiếu ở Hải Phòng và hai quần đảo; tentinh dùng mã TCVN3
-        if isinstance(r.get("tentinh_1"), str):
-            return r["tentinh_1"]
-        t = str(r.get("tentinh"))
-        if "Phßng" in t: return "TP. Hải Phòng"
-        if "Hoµng Sa" in t: return "Quần đảo Hoàng Sa"
-        if "êng Sa" in t: return "Quần đảo Trường Sa"
-        return ""
-
-    g["ten"] = g.apply(ten, axis=1)
-    return g[["ten", "geometry"]].to_json()
+    g.columns = [c if c == "geometry" else c.lower() for c in g.columns]
+    return g if "ten_xa" in g.columns else None
 
 
-def tinh_tai(gj, lat, lon):
-    for f in json.loads(gj)["features"] if gj else []:
-        if f["properties"]["ten"] and shape(f["geometry"]).contains(Point(lon, lat)):
-            return f
-    return None
+@st.cache_data(ttl=86400, show_spinner=False)
+def tra_osm(lat, lon):
+    """Dự phòng: hỏi OpenStreetMap khi shp xã không có kết quả."""
+    r = requests.get("https://nominatim.openstreetmap.org/reverse", timeout=10,
+                     headers={"User-Agent": "he-thong-giam-sat-thoi-tiet"},
+                     params={"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 14,
+                             "accept-language": "vi"})
+    r.raise_for_status()
+    a = r.json().get("address", {})
+    xa = next((a[k] for k in ("village", "town", "suburb", "quarter", "city_district") if k in a), "")
+    return ", ".join(x for x in (xa, a.get("state") or a.get("city", "")) if x)
+
+
+def tim_xa(lat, lon):
+    """Trả về (tên xã, hình ranh giới xã hoặc None)."""
+    g = lop_xa()
+    if g is not None:
+        i = g.sindex.query(Point(lon, lat), predicate="intersects")
+        if len(i):
+            r = g.iloc[i[0]]
+            tinh = next((str(r[c]) for c in ("ten_tinh", "tentinh", "tinh") if c in g.columns), "")
+            return ", ".join(x for x in (str(r["ten_xa"]), tinh) if x), mapping(r.geometry)
+    try:
+        return tra_osm(lat, lon), None
+    except Exception:
+        return "", None
 
 
 def nhan(lat, lon, html, rong=80):
@@ -1767,31 +1776,10 @@ def bieu_do(df, qt, cot):
     st.altair_chart(hinh.properties(height=260), use_container_width=True)
 
 
-@st.cache_data(show_spinner=False)
-def khung_shp():
-    """Khung và lớp che phần ngoài, tính theo vn34tinh.shp."""
-    g = gpd.read_file(SHP_MASK_PATH)
-    if g.crs:
-        g = g.to_crs(4326)
-    vung = unary_union([x.buffer(0) for x in g.geometry.simplify(0.01)])
-    che = box(60, -30, 160, 55).difference(vung.buffer(0.02))
-    return tuple(float(v) for v in vung.bounds), mapping(che)
-
-
 def hien_thi_du_bao():
-    CAO_MAP, LE = 700, 0.15
-    if os.path.exists(SHP_MASK_PATH):
-        (minx, miny, maxx, maxy), lop_che = khung_shp()
-    else:
-        (minx, miny, maxx, maxy), lop_che = (102.0, 8.3, 114.5, 23.4), None
-    minx, miny, maxx, maxy = minx - LE, miny - LE, maxx + LE, maxy + LE
-    merc = lambda v: np.log(np.tan(pi / 4 + np.radians(v) / 2))
-    rong_map = int(CAO_MAP * np.radians(maxx - minx) / (merc(maxy) - merc(miny)))
-
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
-    st.markdown(f"""<style>iframe[title="streamlit_folium.st_folium"]{{
-        height:{CAO_MAP}px !important; max-width:{rong_map}px !important}}
-    .block-container{{padding:64px 16px 16px !important}}</style>""", unsafe_allow_html=True)
+    st.markdown("""<style>iframe[title="streamlit_folium.st_folium"]{height:700px !important}
+    .block-container{padding:64px 16px 16px !important}</style>""", unsafe_allow_html=True)
     tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
     nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
@@ -1802,16 +1790,8 @@ def hien_thi_du_bao():
     with trai:
         if st.button("Toàn Việt Nam"):
             st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
-        m = folium.Map(tiles="OpenStreetMap", min_zoom=4, zoom_snap=0.1, zoom_delta=0.5,
-                       max_bounds=True, min_lat=miny, max_lat=maxy, min_lon=minx, max_lon=maxx)
-        m.fit_bounds([[miny, minx], [maxy, maxx]])
-        gj = ranh_gioi()
-        if gj:
-            folium.GeoJson(gj, interactive=False, style_function=lambda x: {
-                "color": "#08759f", "weight": 1, "fillOpacity": 0}).add_to(m)
-        if lop_che:  # vẽ sau ranh giới để giấu các nét ngoài Việt Nam
-            folium.GeoJson(lop_che, interactive=False, style_function=lambda x: {
-                "stroke": False, "fillColor": "#ffffff", "fillOpacity": 1}).add_to(m)
+        m = folium.Map(tiles="OpenStreetMap", min_zoom=5)
+        m.fit_bounds([[8.3, 102.0], [23.4, 114.5]])
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
@@ -1828,12 +1808,17 @@ def hien_thi_du_bao():
             nhan(*vt, '<div style="background:#fff;border:1.5px solid #08759f;border-radius:12px;'
                       f'text-align:center;font-weight:700;white-space:nowrap" title="{ten_tram}">{chu}</div>', 64).add_to(m)
         ghim = folium.FeatureGroup(name="Điểm chọn")
-        tinh = tinh_tai(gj, lat, lon)
-        if tinh:
-            folium.GeoJson(tinh, interactive=False, style_function=lambda x: {
+        ten_xa, hinh_xa = tim_xa(lat, lon)
+        if hinh_xa:
+            folium.GeoJson(hinh_xa, interactive=False, style_function=lambda x: {
                 "color": "#e4610f", "weight": 2, "fillOpacity": 0.15}).add_to(ghim)
-        folium.Marker([lat, lon]).add_to(ghim)
-        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=CAO_MAP,
+        # Ghim vẽ bằng ký tự nên không phụ thuộc file ảnh bên ngoài
+        folium.Marker([lat, lon], icon=folium.DivIcon(
+            html='<div style="font-size:30px;line-height:32px;text-align:center">📍</div>',
+            icon_size=(32, 32), icon_anchor=(16, 30)),
+            tooltip=folium.Tooltip(ten_xa or f"{lat:.2f}, {lon:.2f}", permanent=True,
+                                   direction="top", offset=(0, -28))).add_to(ghim)
+        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=700,
                        use_container_width=True, feature_group_to_add=ghim,
                        returned_objects=["last_clicked", "last_object_clicked"]) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
@@ -1855,7 +1840,8 @@ def hien_thi_du_bao():
             st.info("Không có dữ liệu dự báo cho điểm này.")
             return
         o = df.iloc[0]
-        st.subheader((f"{tinh['properties']['ten']}: " if tinh else "") + f"{lat:.2f}°N, {lon:.2f}°E")
+        st.subheader(ten_xa or "Điểm đã chọn")
+        st.caption(f"{lat:.2f}°N, {lon:.2f}°E")
         st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
         st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (GFS qua Open-Meteo)")
         the_ngay(df)
