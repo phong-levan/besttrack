@@ -1998,7 +1998,7 @@ def hien_thi_du_bao():
                 chu = "?"
             nhan(*vt, '<div style="background:#fff;border:1.5px solid #08759f;border-radius:12px;'
                       f'text-align:center;font-weight:700;white-space:nowrap" title="{ten_tram}">{chu}</div>', 64).add_to(m)
-        lat, lon = st.session_state.get("diem_windy", (16.05, 108.20))
+        lat, lon = st.session_state.get("diem_windy", (21.03, 105.85))
         ghim = folium.FeatureGroup(name="Điểm chọn")
         ten_xa, hinh_xa = tim_xa(lat, lon)
         if hinh_xa:
