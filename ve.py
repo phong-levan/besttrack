@@ -1756,11 +1756,11 @@ def the_ngay(df):
     o = ""
     for ngay, g in list(df.groupby(df["thoi_gian"].dt.date))[:10]:
         mua = g["mua"].sum()
-        o += (f'<div style="border:1px solid #dee2e6;border-radius:10px;padding:6px;text-align:center">'
-              f'{ngay:%d/%m}<div style="font-size:24px">{bieu_tuong(mua, g["may"].mean())}</div>'
-              f'<b>{g["nhiet_do"].max():.0f}°</b> / {g["nhiet_do"].min():.0f}°<br>'
+        o += (f'<div style="border:1px solid #dee2e6;border-radius:10px;padding:4px 0;text-align:center;font-size:13px;line-height:1.35">'
+              f'{ngay:%d/%m}<div style="font-size:20px">{bieu_tuong(mua, g["may"].mean())}</div>'
+              f'<b>{g["nhiet_do"].max():.0f}°</b><br>{g["nhiet_do"].min():.0f}°<br>'
               f'<small>{mua:.0f} mm</small></div>')
-    st.markdown(f'<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">{o}</div>',
+    st.markdown(f'<div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px">{o}</div>',
                 unsafe_allow_html=True)
 
 
@@ -1773,13 +1773,17 @@ def bieu_do(df, qt, cot):
     if cot in qt:
         hinh += alt.Chart(qt).mark_circle(color="#e4610f", size=60).encode(
             x=truc, y=f"{cot}:Q", tooltip=[alt.Tooltip(f"{cot}:Q", title="Quan trắc")])
-    st.altair_chart(hinh.properties(height=260), use_container_width=True)
+    st.altair_chart(hinh.properties(height=220), use_container_width=True)
 
 
 def hien_thi_du_bao():
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
-    st.markdown("""<style>iframe[title="streamlit_folium.st_folium"]{height:700px !important}
-    .block-container{padding:64px 16px 16px !important}</style>""", unsafe_allow_html=True)
+    le_trai = 16 if st.session_state.get("sidebar_open", True) else 64  # chừa chỗ cho nút ☰
+    st.markdown(f"""<style>iframe[title="streamlit_folium.st_folium"]{{height:670px !important}}
+    .block-container{{padding:8px 16px 0 {le_trai}px !important}}
+    /* ẩn các khối chỉ chứa CSS để không chiếm chỗ phía trên */
+    [data-testid="stElementContainer"]:has(style), .element-container:has(style){{display:none !important}}
+    </style>""", unsafe_allow_html=True)
     tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
     nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
@@ -1818,7 +1822,7 @@ def hien_thi_du_bao():
             icon_size=(32, 32), icon_anchor=(16, 30)),
             tooltip=folium.Tooltip(ten_xa or f"{lat:.2f}, {lon:.2f}", permanent=True,
                                    direction="top", offset=(0, -28))).add_to(ghim)
-        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=700,
+        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=670,
                        use_container_width=True, feature_group_to_add=ghim,
                        returned_objects=["last_clicked", "last_object_clicked"]) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
@@ -1843,7 +1847,7 @@ def hien_thi_du_bao():
         st.subheader(ten_xa or "Điểm đã chọn")
         st.caption(f"{lat:.2f}°N, {lon:.2f}°E")
         st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
-        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm")
+        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (ECMWF qua Open-Meteo)")
         the_ngay(df)
 
         # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
