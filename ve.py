@@ -1973,7 +1973,7 @@ def hien_thi_du_bao():
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
     co_toa_do = {"lat", "lon"}.issubset(qt_tat_ca.columns)
 
-    lat, lon = st.session_state.get("diem_windy", (16.05, 108.20))
+    lat, lon = st.session_state.get("diem_windy", (21.03, 105.85))
     trai, phai = st.columns([1, 1])
     with trai:
         o_tim_kiem()
