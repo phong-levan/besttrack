@@ -1770,7 +1770,7 @@ def hien_thi_du_bao():
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
     st.markdown("""<style>iframe[title="streamlit_folium.st_folium"]{height:620px !important}
     .block-container{padding:64px 16px 16px !important}</style>""", unsafe_allow_html=True)
-    key = cau_hinh("WINDY_KEY")
+    key = cau_hinh("WINDY_KEY", "0kgGyKktQw84FeBLRRFKE9YW1wkLLaAg")
     if not key:
         st.error("Chưa có WINDY_KEY. Thêm vào .streamlit/secrets.toml hoặc biến môi trường.")
         return
