@@ -1847,7 +1847,7 @@ def hien_thi_du_bao():
         st.subheader(ten_xa or "Điểm đã chọn")
         st.caption(f"{lat:.2f}°N, {lon:.2f}°E")
         st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
-        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm (ECMWF qua Open-Meteo)")
+        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm")
         the_ngay(df)
 
         # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
