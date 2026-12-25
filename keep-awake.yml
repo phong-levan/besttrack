@@ -1,0 +1,38 @@
+name: Giu app Streamlit thuc
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # 6 giờ một lần (giờ UTC)
+  workflow_dispatch:         # cho phép bấm chạy tay
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install playwright==1.55.0
+          playwright install --with-deps chromium
+      - name: Mo app
+        run: |
+          python - <<'EOF'
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              page = b.new_page()
+              page.goto("https://tropicalstorm.streamlit.app", timeout=120000)
+              page.wait_for_timeout(20000)
+              nut = page.get_by_role("button", name="Yes, get this app back up!")
+              if nut.count():
+                  nut.click()
+                  print("App đang ngủ, đã bấm đánh thức")
+                  page.wait_for_timeout(120000)
+              else:
+                  print("App đang thức")
+                  page.wait_for_timeout(30000)
+              b.close()
+          EOF
