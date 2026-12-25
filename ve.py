@@ -1107,9 +1107,9 @@ VN_AIRPORTS = {
     "VVNB": "Nội Bài (Hà Nội)", "VVTS": "Tân Sơn Nhất (TP.HCM)",
     "VVDN": "Đà Nẵng", "VVCR": "Cam Ranh (Khánh Hòa)",
     "VVDB": "Điện Biên Phủ", "VVCI": "Cát Bi (Hải Phòng)",
-    "VVPQ": "Phú Quốc", "VVCT": "Cần Thơ", "VVCA": "Cà Mau",
+    "VVPQ": "Phú Quốc", "VVCT": "Cần Thơ", "VVCA": "Chu Lai", "VVCM": "Cà Mau",
     "VVVH": "Vinh (Nghệ An)", "VVDL": "Liên Khương (Đà Lạt)",
-    "VVPB": "Pleiku", "VVBM": "Buôn Ma Thuột", "VVPC": "Phù Cát (Quy Nhơn)",
+    "VVPB": "Phú Bài (Huế)", "VVPK": "Pleiku", "VVBM": "Buôn Ma Thuột", "VVPC": "Phù Cát (Quy Nhơn)",
     "VVTH": "Thọ Xuân (Thanh Hóa)", "VVRG": "Rạch Giá", "VVCS": "Côn Đảo",
     "VVNT": "Nà Sản (Sơn La)", "VVVD": "Vân Đồn (Quảng Ninh)",
 }
@@ -1756,7 +1756,7 @@ def the_ngay(df):
     o = ""
     for ngay, g in list(df.groupby(df["thoi_gian"].dt.date))[:10]:
         mua = g["mua"].sum()
-        o += (f'<div style="border:1px solid #dee2e6;border-radius:10px;padding:4px 0;text-align:center;font-size:13px;line-height:1.35">'
+        o += (f'<div class="ngay">'
               f'{ngay:%d/%m}<div style="font-size:20px">{bieu_tuong(mua, g["may"].mean())}</div>'
               f'<b>{g["nhiet_do"].max():.0f}°</b><br>{g["nhiet_do"].min():.0f}°<br>'
               f'<small>{mua:.0f} mm</small></div>')
@@ -1767,7 +1767,7 @@ def the_ngay(df):
 def bieu_do(df, qt, cot):
     truc = alt.X("thoi_gian:T", title=None)
     db = alt.Chart(df)
-    db = db.mark_bar(width=4) if cot == "mua" else db.mark_line()
+    db = db.mark_bar(width=5, color="#1c7ed6") if cot == "mua" else db.mark_line(color="#d9480f", strokeWidth=3) if cot == "nhiet_do" else db.mark_area(line={"color": "#0b7285"}, color="#0b728533", clip=True)
     hinh = db.encode(x=truc, y=alt.Y(f"{cot}:Q", title=BIEN[cot], scale=alt.Scale(zero=cot in ("mua", "gio"))),
                      tooltip=[alt.Tooltip("thoi_gian:T", format="%d/%m %Hh"), alt.Tooltip(f"{cot}:Q", format=".1f")])
     if cot in qt:
@@ -1776,14 +1776,124 @@ def bieu_do(df, qt, cot):
     st.altair_chart(hinh.properties(height=220), use_container_width=True)
 
 
+# ---- Thời tiết hiện tại (METAR, nguồn NOAA) và giao diện ----
+SAN_BAY = {"VVNB": "Hà Nội", "VVCI": "Hải Phòng", "VVVD": "Vân Đồn", "VVDB": "Điện Biên",
+           "VVTH": "Thanh Hóa", "VVVH": "Vinh", "VVDH": "Đồng Hới", "VVPB": "Huế",
+           "VVDN": "Đà Nẵng", "VVPC": "Phù Cát", "VVPK": "Pleiku", "VVBM": "Buôn Ma Thuột",
+           "VVCR": "Cam Ranh", "VVDL": "Đà Lạt", "VVTS": "TP. Hồ Chí Minh",
+           "VVCT": "Cần Thơ", "VVPQ": "Phú Quốc", "VVCS": "Côn Đảo"}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def lay_metar():
+    r = requests.get("https://aviationweather.gov/api/data/metar", timeout=10,
+                     params={"ids": ",".join(SAN_BAY), "format": "json"},
+                     headers={"User-Agent": "he-thong-giam-sat-thoi-tiet"})
+    r.raise_for_status()
+    return r.json() if r.status_code == 200 else []
+
+
+def bieu_tuong_metar(d):
+    wx = d.get("wxString") or ""
+    if "TS" in wx: return "⛈️"
+    if "RA" in wx or "DZ" in wx: return "🌧️"
+    if "FG" in wx or "BR" in wx or "HZ" in wx: return "🌫️"
+    may = {c.get("cover") for c in d.get("clouds") or []}
+    if may & {"BKN", "OVC"}: return "☁️"
+    if "SCT" in may: return "⛅"
+    gio_vn = (datetime.utcnow() + timedelta(hours=7)).hour
+    return "☀️" if 6 <= gio_vn < 18 else "🌙"
+
+
+def dai_thoi_tiet():
+    try:
+        ds = {d["icaoId"]: d for d in lay_metar()}
+    except Exception:
+        ds = {}
+    muc = ""
+    for ma, ten in SAN_BAY.items():
+        d = ds.get(ma)
+        # Bỏ bản tin cũ quá 3 giờ để không hiện nhầm là "hiện tại"
+        if not d or d.get("temp") is None:
+            continue
+        t_obs = pd.to_datetime(d["obsTime"], unit="s")
+        if pd.Timestamp.now("UTC").tz_localize(None) - t_obs > pd.Timedelta("3h"):
+            continue
+        t, td = float(d["temp"]), d.get("dewp")
+        am = ""
+        if td is not None:
+            rh = 100 * np.exp(17.625 * td / (243.04 + td) - 17.625 * t / (243.04 + t))
+            am = f" 💧{rh:.0f}%"
+        gio = "" if d.get("wspd") is None else f" 💨{float(d['wspd']) * 0.514:.1f} m/s"
+        muc += (f'<span class="tt-muc">{bieu_tuong_metar(d)} {ten} <b>{t:.0f}°</b>'
+                f'<small>{am}{gio} lúc {t_obs + pd.Timedelta("7h"):%H:%M}</small></span>')
+    if not muc:
+        st.caption("Chưa lấy được số liệu quan trắc hiện tại (METAR).")
+        return
+    st.markdown('<div class="tt-dai"><div class="tt-nhan">Đang quan trắc</div><div class="tt-khung">'
+                f'<div class="tt-chay">{muc}{muc}</div></div></div>', unsafe_allow_html=True)
+
+
+# Tự làm mới mỗi 10 phút (cần Streamlit >= 1.37, bản cũ hơn thì bỏ qua)
+if hasattr(st, "fragment"):
+    dai_thoi_tiet = st.fragment(run_every=600)(dai_thoi_tiet)
+
+
+CSS_DEP = """
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap');
+.stApp, section[data-testid="stSidebar"]{font-family:'Be Vietnam Pro',sans-serif}
+.stApp{background:#eef5fa;color:#12344d}
+section[data-testid="stSidebar"]{background:linear-gradient(175deg,#0b3550,#11698e)!important}
+section[data-testid="stSidebar"] :is(h1,h2,h3,p,label,small){color:#fff!important}
+section[data-testid="stSidebar"] button p, section[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] :is(p,small){color:#12344d!important}
+.tt-dai{display:flex;background:#0b3550;color:#fff;border-radius:14px;overflow:hidden;margin-bottom:8px}
+.tt-nhan{background:#ffb83d;color:#0b3550;font-weight:800;padding:9px 14px;white-space:nowrap}
+.tt-khung{overflow:hidden;flex:1;padding:9px 0}
+.tt-chay{display:flex;width:max-content;animation:tt-chay 90s linear infinite}
+.tt-chay:hover{animation-play-state:paused}
+.tt-muc{white-space:nowrap;padding:0 22px;border-right:1px solid #ffffff33}
+.tt-muc b{font-size:17px;color:#ffd27a}
+@keyframes tt-chay{to{transform:translateX(-50%)}}
+.the{position:relative;overflow:hidden;border-radius:22px;padding:18px 24px;margin-bottom:10px;color:#fff}
+.the *{position:relative;z-index:1}
+.the h3{color:#fff;margin:0;padding:0}
+.the .so{font-size:64px;font-weight:800;line-height:1.15}
+.the .icon{position:absolute;right:28px;top:22px;font-size:84px;animation:noi 4s ease-in-out infinite}
+.the.nang{background:linear-gradient(135deg,#0872b9,#38a9d8)}
+.the.may{background:linear-gradient(135deg,#46657c,#7b99ad)}
+.the.mua{background:linear-gradient(135deg,#173a56,#3d6f8f)}
+.the.dem{background:linear-gradient(135deg,#111f4d,#35508a)}
+.the.mua::after{content:"";position:absolute;inset:-60px 0 0;background:repeating-linear-gradient(105deg,transparent 0 22px,#ffffff30 22px 23px,transparent 23px 41px);-webkit-mask:repeating-linear-gradient(#000 0 14px,transparent 14px 30px);mask:repeating-linear-gradient(#000 0 14px,transparent 14px 30px);animation:roi .5s linear infinite}
+@keyframes roi{from{transform:translateY(0)}to{transform:translateY(60px)}}
+@keyframes noi{50%{transform:translateY(-9px)}}
+.ngay{background:#fff;border-radius:14px;padding:8px 0;text-align:center;font-size:13px;line-height:1.4;box-shadow:0 3px 10px #11698e22}
+.ngay b{font-size:16px;color:#d9480f}
+@media (prefers-reduced-motion:reduce){.tt-chay,.the .icon,.the.mua::after{animation:none}.tt-khung{overflow-x:auto}}
+"""
+
+
+def the_hien_tai(ten, lat, lon, o):
+    if o["mua"] > 0.5: kieu = "mua"
+    elif not 6 <= o["thoi_gian"].hour < 18: kieu = "dem"
+    elif o["may"] > 70: kieu = "may"
+    else: kieu = "nang"
+    icon = "🌙" if kieu == "dem" and o["may"] <= 70 else bieu_tuong(o["mua"], o["may"])
+    st.markdown(f'<div class="the {kieu}"><div class="icon">{icon}</div><h3>{ten}</h3>'
+                f'<div>{lat:.2f}°N, {lon:.2f}°E</div><div class="so">{o["nhiet_do"]:.1f}°C</div>'
+                f'<div>Độ ẩm {o["am"]:.0f}%, gió {o["gio"]:.1f} m/s, mưa 3 giờ {o["mua"]:.1f} mm</div>'
+                f'<small>Dự báo ECMWF cho mốc {o["thoi_gian"]:%Hh %d/%m}</small></div>', unsafe_allow_html=True)
+
+
 def hien_thi_du_bao():
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
     le_trai = 16 if st.session_state.get("sidebar_open", True) else 64  # chừa chỗ cho nút ☰
-    st.markdown(f"""<style>iframe[title="streamlit_folium.st_folium"]{{height:670px !important}}
+    st.markdown(f"""<style>{CSS_DEP}
+    iframe[title="streamlit_folium.st_folium"]{{height:670px !important}}
     .block-container{{padding:8px 16px 0 {le_trai}px !important}}
     /* ẩn các khối chỉ chứa CSS để không chiếm chỗ phía trên */
     [data-testid="stElementContainer"]:has(style), .element-container:has(style){{display:none !important}}
     </style>""", unsafe_allow_html=True)
+    dai_thoi_tiet()
     tai_len = st.sidebar.file_uploader("Quan trắc (.csv/.xlsx)", type=["csv", "xlsx"], key="qt_windy")
     nguon = tai_len or (FILE_QT if os.path.exists(FILE_QT) else None)
     qt_tat_ca = doc_quan_trac(nguon) if nguon is not None else pd.DataFrame()
@@ -1794,8 +1904,7 @@ def hien_thi_du_bao():
     with trai:
         if st.button("Toàn Việt Nam"):
             st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
-        m = folium.Map(tiles="OpenStreetMap", min_zoom=5)
-        m.fit_bounds([[8.3, 102.0], [23.4, 114.5]])
+        m = folium.Map(location=[15.9, 107.5], zoom_start=6, tiles="CartoDB Voyager", min_zoom=5)
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
@@ -1844,10 +1953,7 @@ def hien_thi_du_bao():
             st.info("Không có dữ liệu dự báo cho điểm này.")
             return
         o = df.iloc[0]
-        st.subheader(ten_xa or "Điểm đã chọn")
-        st.caption(f"{lat:.2f}°N, {lon:.2f}°E")
-        st.markdown(f"## {bieu_tuong(o['mua'], o['may'])} {o['nhiet_do']:.1f}°C")
-        st.caption(f"Độ ẩm {o['am']:.0f}%, gió {o['gio']:.1f} m/s, mưa 3 giờ {o['mua']:.1f} mm")
+        the_hien_tai(ten_xa or "Điểm đã chọn", lat, lon, o)
         the_ngay(df)
 
         # File có lat/lon: chỉ lấy trạm cách điểm chọn dưới khoảng 0,2 độ
