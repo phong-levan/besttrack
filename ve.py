@@ -1766,10 +1766,31 @@ def bieu_do(df, qt, cot):
     st.altair_chart(hinh.properties(height=260), use_container_width=True)
 
 
+@st.cache_data(show_spinner=False)
+def khung_shp():
+    """Khung và lớp che phần ngoài, tính theo vn34tinh.shp."""
+    g = gpd.read_file(SHP_MASK_PATH)
+    if g.crs:
+        g = g.to_crs(4326)
+    vung = unary_union([x.buffer(0) for x in g.geometry.simplify(0.01)])
+    che = box(60, -30, 160, 55).difference(vung.buffer(0.02))
+    return tuple(float(v) for v in vung.bounds), mapping(che)
+
+
 def hien_thi_du_bao():
+    CAO_MAP, LE = 700, 0.15
+    if os.path.exists(SHP_MASK_PATH):
+        (minx, miny, maxx, maxy), lop_che = khung_shp()
+    else:
+        (minx, miny, maxx, maxy), lop_che = (102.0, 8.3, 114.5, 23.4), None
+    minx, miny, maxx, maxy = minx - LE, miny - LE, maxx + LE, maxy + LE
+    merc = lambda v: np.log(np.tan(pi / 4 + np.radians(v) / 2))
+    rong_map = int(CAO_MAP * np.radians(maxx - minx) / (merc(maxy) - merc(miny)))
+
     # App chính ép mọi iframe cao 100vh, nên đặt lại riêng cho bản đồ này
-    st.markdown("""<style>iframe[title="streamlit_folium.st_folium"]{height:620px !important}
-    .block-container{padding:64px 16px 16px !important}</style>""", unsafe_allow_html=True)
+    st.markdown(f"""<style>iframe[title="streamlit_folium.st_folium"]{{
+        height:{CAO_MAP}px !important; max-width:{rong_map}px !important}}
+    .block-container{{padding:64px 16px 16px !important}}</style>""", unsafe_allow_html=True)
     key = cau_hinh("WINDY_KEY", "0kgGyKktQw84FeBLRRFKE9YW1wkLLaAg")
     if not key:
         st.error("Chưa có WINDY_KEY. Thêm vào .streamlit/secrets.toml hoặc biến môi trường.")
@@ -1787,13 +1808,16 @@ def hien_thi_du_bao():
     with trai:
         if st.button("Toàn Việt Nam"):
             st.session_state["lan_ve"] = st.session_state.get("lan_ve", 0) + 1
-        m = folium.Map(tiles="OpenStreetMap", min_zoom=5, max_bounds=True,
-                       min_lat=4, max_lat=26, min_lon=96, max_lon=121)
-        m.fit_bounds([[8.3, 102.0], [23.4, 114.5]])
+        m = folium.Map(tiles="OpenStreetMap", min_zoom=4, zoom_snap=0.1, zoom_delta=0.5,
+                       max_bounds=True, min_lat=miny, max_lat=maxy, min_lon=minx, max_lon=maxx)
+        m.fit_bounds([[miny, minx], [maxy, maxx]])
         gj = ranh_gioi()
         if gj:
             folium.GeoJson(gj, interactive=False, style_function=lambda x: {
                 "color": "#08759f", "weight": 1, "fillOpacity": 0}).add_to(m)
+        if lop_che:  # vẽ sau ranh giới để giấu các nét ngoài Việt Nam
+            folium.GeoJson(lop_che, interactive=False, style_function=lambda x: {
+                "stroke": False, "fillColor": "#ffffff", "fillOpacity": 1}).add_to(m)
         if co_toa_do and not qt_tat_ca.empty:
             for _, r in qt_tat_ca.dropna(subset=["lat", "lon"]).drop_duplicates(["lat", "lon"]).iterrows():
                 folium.CircleMarker([r["lat"], r["lon"]], radius=5, color="#e4610f", fill=True,
@@ -1815,7 +1839,7 @@ def hien_thi_du_bao():
             folium.GeoJson(tinh, interactive=False, style_function=lambda x: {
                 "color": "#e4610f", "weight": 2, "fillOpacity": 0.15}).add_to(ghim)
         folium.Marker([lat, lon]).add_to(ghim)
-        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=620,
+        kq = st_folium(m, key=f"map_windy_{st.session_state.get('lan_ve', 0)}", height=CAO_MAP,
                        use_container_width=True, feature_group_to_add=ghim,
                        returned_objects=["last_clicked", "last_object_clicked"]) or {}
         # Bấm nền trả last_clicked, bấm vào ô trạm trả last_object_clicked
